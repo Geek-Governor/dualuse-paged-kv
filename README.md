@@ -1,6 +1,6 @@
-# `dualuse-paged-kv` (`gb10_paged_kv` `v0.6.0`)
+# `dualuse-paged-kv`
 
-**Standalone NVIDIA GB10 CUDA/Triton Paged KV-Cache Library + Version-Pinned SGLang `0.5.19` Reference Integration**
+**Zero-calibration INT4/INT8 Paged KV-Cache CUDA/Triton library** (Python package: `gb10_paged_kv` **v0.6.0**) with a reference integration pinned to **SGLang v0.5.19**.
 
 Engineered for high-capacity, bandwidth-constrained unified-memory GPUs (**NVIDIA GB10 / DGX Spark**, 128 GB LPDDR5X unified memory, 48 SMs, `sm_121`, measured `227.3 GB/s` DRAM read ceiling).
 
