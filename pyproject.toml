@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gb10-paged-kv"
+version = "0.6.0"
+description = "Generalized D128/D256 DualUse-BBox quantized paged KV-cache, zero-sync OZAKI_Q CUDA warp-per-g kernels, CoW block-table continuous batching & pinned SGLang 0.5.19 reference integration for NVIDIA GB10"
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.4",
+    "triton>=3.0",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.scripts]
+gb10-paged-kv = "gb10_paged_kv.cli:main"
+
+[project.optional-dependencies]
+hf = ["transformers>=4.45"]
+
+[tool.setuptools]
+packages = ["gb10_paged_kv"]
+
+[tool.setuptools.package-data]
+gb10_paged_kv = ["csrc/*.cu"]

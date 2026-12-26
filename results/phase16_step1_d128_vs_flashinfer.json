@@ -1,0 +1,182 @@
+{
+  "timestamp_utc": "2026-12-25T12:01:29Z",
+  "arches": [
+    {
+      "name": "Qwen3.8-27B",
+      "h_q": 24,
+      "h_kv": 4,
+      "G": 6,
+      "head_dim": 256,
+      "rows": [
+        {
+          "B": 1,
+          "L": 32768,
+          "gb10_auto_us": 296.7,
+          "gb10_fast_us": 328.4,
+          "fi_fp8_us": 368.4,
+          "speedup_auto_vs_fi": 1.24,
+          "gb10_eff_gbs": 118.1,
+          "vram_x_smaller_than_fp8": 1.73
+        },
+        {
+          "B": 4,
+          "L": 16384,
+          "gb10_auto_us": 483.0,
+          "gb10_fast_us": 476.9,
+          "fi_fp8_us": 661.2,
+          "speedup_auto_vs_fi": 1.37,
+          "gb10_eff_gbs": 162.7,
+          "vram_x_smaller_than_fp8": 1.73
+        },
+        {
+          "B": 16,
+          "L": 32768,
+          "gb10_auto_us": 3045.2,
+          "gb10_fast_us": 3026.7,
+          "fi_fp8_us": 4880.1,
+          "speedup_auto_vs_fi": 1.6,
+          "gb10_eff_gbs": 205.1,
+          "vram_x_smaller_than_fp8": 1.73
+        }
+      ]
+    },
+    {
+      "name": "Qwen2.5-7B",
+      "h_q": 28,
+      "h_kv": 4,
+      "G": 7,
+      "head_dim": 128,
+      "rows": [
+        {
+          "B": 1,
+          "L": 8192,
+          "gb10_auto_us": 94.0,
+          "gb10_fast_us": 92.0,
+          "fi_fp8_us": 88.9,
+          "speedup_auto_vs_fi": 0.95,
+          "gb10_eff_gbs": 54.1,
+          "vram_x_smaller_than_fp8": 1.68
+        },
+        {
+          "B": 1,
+          "L": 32768,
+          "gb10_auto_us": 227.2,
+          "gb10_fast_us": 225.1,
+          "fi_fp8_us": 221.9,
+          "speedup_auto_vs_fi": 0.98,
+          "gb10_eff_gbs": 88.5,
+          "vram_x_smaller_than_fp8": 1.68
+        },
+        {
+          "B": 4,
+          "L": 16384,
+          "gb10_auto_us": 319.2,
+          "gb10_fast_us": 315.1,
+          "fi_fp8_us": 370.5,
+          "speedup_auto_vs_fi": 1.16,
+          "gb10_eff_gbs": 126.5,
+          "vram_x_smaller_than_fp8": 1.68
+        },
+        {
+          "B": 8,
+          "L": 16384,
+          "gb10_auto_us": 549.6,
+          "gb10_fast_us": 548.6,
+          "fi_fp8_us": 593.1,
+          "speedup_auto_vs_fi": 1.08,
+          "gb10_eff_gbs": 145.3,
+          "vram_x_smaller_than_fp8": 1.68
+        },
+        {
+          "B": 16,
+          "L": 16384,
+          "gb10_auto_us": 1027.8,
+          "gb10_fast_us": 1027.8,
+          "fi_fp8_us": 1120.0,
+          "speedup_auto_vs_fi": 1.09,
+          "gb10_eff_gbs": 155.1,
+          "vram_x_smaller_than_fp8": 1.68
+        },
+        {
+          "B": 16,
+          "L": 32768,
+          "gb10_auto_us": 1919.6,
+          "gb10_fast_us": 1912.5,
+          "fi_fp8_us": 2345.7,
+          "speedup_auto_vs_fi": 1.22,
+          "gb10_eff_gbs": 166.7,
+          "vram_x_smaller_than_fp8": 1.68
+        }
+      ]
+    },
+    {
+      "name": "Llama-3-8B",
+      "h_q": 32,
+      "h_kv": 8,
+      "G": 4,
+      "head_dim": 128,
+      "rows": [
+        {
+          "B": 1,
+          "L": 8192,
+          "gb10_auto_us": 133.0,
+          "gb10_fast_us": 130.0,
+          "fi_fp8_us": 143.1,
+          "speedup_auto_vs_fi": 1.08,
+          "gb10_eff_gbs": 76.6,
+          "vram_x_smaller_than_fp8": 1.68
+        },
+        {
+          "B": 1,
+          "L": 32768,
+          "gb10_auto_us": 312.0,
+          "gb10_fast_us": 313.3,
+          "fi_fp8_us": 365.3,
+          "speedup_auto_vs_fi": 1.17,
+          "gb10_eff_gbs": 127.2,
+          "vram_x_smaller_than_fp8": 1.68
+        },
+        {
+          "B": 4,
+          "L": 16384,
+          "gb10_auto_us": 463.6,
+          "gb10_fast_us": 466.7,
+          "fi_fp8_us": 650.0,
+          "speedup_auto_vs_fi": 1.4,
+          "gb10_eff_gbs": 170.8,
+          "vram_x_smaller_than_fp8": 1.68
+        },
+        {
+          "B": 8,
+          "L": 16384,
+          "gb10_auto_us": 841.4,
+          "gb10_fast_us": 839.4,
+          "fi_fp8_us": 1169.1,
+          "speedup_auto_vs_fi": 1.39,
+          "gb10_eff_gbs": 189.9,
+          "vram_x_smaller_than_fp8": 1.68
+        },
+        {
+          "B": 16,
+          "L": 16384,
+          "gb10_auto_us": 1583.8,
+          "gb10_fast_us": 1565.4,
+          "fi_fp8_us": 2346.7,
+          "speedup_auto_vs_fi": 1.48,
+          "gb10_eff_gbs": 203.6,
+          "vram_x_smaller_than_fp8": 1.68
+        },
+        {
+          "B": 16,
+          "L": 32768,
+          "gb10_auto_us": 3068.6,
+          "gb10_fast_us": 2963.2,
+          "fi_fp8_us": 4684.4,
+          "speedup_auto_vs_fi": 1.53,
+          "gb10_eff_gbs": 215.2,
+          "vram_x_smaller_than_fp8": 1.68
+        }
+      ]
+    }
+  ]
+}

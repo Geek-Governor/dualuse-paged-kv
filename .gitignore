@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+gb10_paged_kv/csrc/_build/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+*.log

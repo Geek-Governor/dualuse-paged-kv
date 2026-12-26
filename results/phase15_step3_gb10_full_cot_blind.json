@@ -1,0 +1,192 @@
+{
+  "modes": {
+    "gb10_full": {
+      "mode": "gb10_full",
+      "total": 16,
+      "passed": 16,
+      "accuracy": 1.0,
+      "avg_tok_s_e2e": 11.29,
+      "total_completion_tokens": 4877,
+      "total_wall_s": 432.04,
+      "items": [
+        {
+          "id": "arith_1",
+          "category": "arith",
+          "expected": 8062,
+          "predicted": 8062,
+          "ok": true,
+          "prompt_tokens": 85,
+          "completion_tokens": 197,
+          "latency_s": 28.35,
+          "tok_s": 6.95
+        },
+        {
+          "id": "arith_2",
+          "category": "arith",
+          "expected": 23775,
+          "predicted": 23775,
+          "ok": true,
+          "prompt_tokens": 89,
+          "completion_tokens": 350,
+          "latency_s": 28.66,
+          "tok_s": 12.21
+        },
+        {
+          "id": "arith_3",
+          "category": "arith",
+          "expected": 1421,
+          "predicted": 1421,
+          "ok": true,
+          "prompt_tokens": 87,
+          "completion_tokens": 282,
+          "latency_s": 23.22,
+          "tok_s": 12.15
+        },
+        {
+          "id": "arith_4",
+          "category": "arith",
+          "expected": 5359,
+          "predicted": 5359,
+          "ok": true,
+          "prompt_tokens": 84,
+          "completion_tokens": 183,
+          "latency_s": 14.96,
+          "tok_s": 12.23
+        },
+        {
+          "id": "mod_1",
+          "category": "number_theory",
+          "expected": 13,
+          "predicted": 13,
+          "ok": true,
+          "prompt_tokens": 83,
+          "completion_tokens": 539,
+          "latency_s": 44.53,
+          "tok_s": 12.1
+        },
+        {
+          "id": "mod_2",
+          "category": "number_theory",
+          "expected": 90,
+          "predicted": 90,
+          "ok": true,
+          "prompt_tokens": 96,
+          "completion_tokens": 486,
+          "latency_s": 40.08,
+          "tok_s": 12.13
+        },
+        {
+          "id": "mod_3",
+          "category": "number_theory",
+          "expected": 1170,
+          "predicted": 1170,
+          "ok": true,
+          "prompt_tokens": 80,
+          "completion_tokens": 187,
+          "latency_s": 15.3,
+          "tok_s": 12.23
+        },
+        {
+          "id": "mod_4",
+          "category": "number_theory",
+          "expected": 282,
+          "predicted": 282,
+          "ok": true,
+          "prompt_tokens": 89,
+          "completion_tokens": 238,
+          "latency_s": 19.73,
+          "tok_s": 12.06
+        },
+        {
+          "id": "comb_1",
+          "category": "combinatorics",
+          "expected": 495,
+          "predicted": 495,
+          "ok": true,
+          "prompt_tokens": 90,
+          "completion_tokens": 190,
+          "latency_s": 15.77,
+          "tok_s": 12.05
+        },
+        {
+          "id": "comb_2",
+          "category": "combinatorics",
+          "expected": 408,
+          "predicted": 408,
+          "ok": true,
+          "prompt_tokens": 112,
+          "completion_tokens": 233,
+          "latency_s": 19.11,
+          "tok_s": 12.19
+        },
+        {
+          "id": "comb_3",
+          "category": "combinatorics",
+          "expected": 376,
+          "predicted": 376,
+          "ok": true,
+          "prompt_tokens": 100,
+          "completion_tokens": 373,
+          "latency_s": 30.73,
+          "tok_s": 12.14
+        },
+        {
+          "id": "comb_4",
+          "category": "combinatorics",
+          "expected": 200,
+          "predicted": 200,
+          "ok": true,
+          "prompt_tokens": 95,
+          "completion_tokens": 548,
+          "latency_s": 45.17,
+          "tok_s": 12.13
+        },
+        {
+          "id": "long_needle_1",
+          "category": "long_needle",
+          "expected": 397,
+          "predicted": 397,
+          "ok": true,
+          "prompt_tokens": 6716,
+          "completion_tokens": 228,
+          "latency_s": 21.49,
+          "tok_s": 10.61
+        },
+        {
+          "id": "long_needle_2",
+          "category": "long_needle",
+          "expected": 442,
+          "predicted": 442,
+          "ok": true,
+          "prompt_tokens": 9668,
+          "completion_tokens": 291,
+          "latency_s": 28.12,
+          "tok_s": 10.35
+        },
+        {
+          "id": "long_needle_3",
+          "category": "long_needle",
+          "expected": 487,
+          "predicted": 487,
+          "ok": true,
+          "prompt_tokens": 11877,
+          "completion_tokens": 263,
+          "latency_s": 26.74,
+          "tok_s": 9.84
+        },
+        {
+          "id": "long_needle_4",
+          "category": "long_needle",
+          "expected": 532,
+          "predicted": 532,
+          "ok": true,
+          "prompt_tokens": 14094,
+          "completion_tokens": 289,
+          "latency_s": 30.08,
+          "tok_s": 9.61
+        }
+      ]
+    }
+  },
+  "timestamp_utc": "2026-12-25T11:10:11Z"
+}
