@@ -1,10 +1,10 @@
 # `dualuse-paged-kv`
 
-**Zero-calibration INT4/INT8 Paged KV-Cache CUDA/Triton library** (Python package: `gb10_paged_kv` **v0.6.0**) with a reference integration pinned to **SGLang v0.5.19**.
+**Zero-calibration INT4/INT8 Paged KV-Cache & Multi-Draft Speculative Verification CUDA/Triton library** (Python package: `gb10_paged_kv` **v0.7.0**) with a reference integration pinned to **SGLang v0.5.19**.
 
 Engineered for high-capacity, bandwidth-constrained unified-memory GPUs (**NVIDIA GB10 / DGX Spark**, 128 GB LPDDR5X unified memory, 48 SMs, `sm_121`, measured `227.3 GB/s` DRAM read ceiling).
 
-> **Maintenance Model (Form 3)**: The core `gb10_paged_kv` library (`csrc/dualuse_wpg.cu`, `cuda_wpg_backend.py`, `block_table_cache.py`, `triton_kernels.py`) depends only on PyTorch + `nvcc` (zero `ninja` dependency, SHA-256-cached `.so` auto-built per SM arch). The SGLang adapter (`sglang_backend.py` + `sglang_integration/sglang_hook/sitecustomize.py`) is intentionally **pinned** to SGLang `0.5.19` (`lmsysorg/sglang@sha256:d6e7288627be8b02be88e4bba38e73f6d50e2826869f753c13a4c4385ab3eda9`) as a reproducible reference integration.
+> **Maintenance Model (Form 3)**: The core `gb10_paged_kv` library (`csrc/dualuse_wpg.cu`, `csrc/dualuse_spec_verify.cu`, `cuda_wpg_backend.py`, `cuda_spec_verify_backend.py`, `block_table_cache.py`, `triton_kernels.py`) depends only on PyTorch + `nvcc` (zero `ninja` dependency, SHA-256-cached `.so` auto-built per SM arch). The SGLang adapter (`sglang_backend.py` + `sglang_integration/sglang_hook/sitecustomize.py`) is intentionally **pinned** to SGLang `0.5.19` (`lmsysorg/sglang@sha256:d6e7288627be8b02be88e4bba38e73f6d50e2826869f753c13a4c4385ab3eda9`) as a reproducible reference integration.
 
 ---
 
@@ -15,7 +15,8 @@ Engineered for high-capacity, bandwidth-constrained unified-memory GPUs (**NVIDI
    - Fast path (`K4V4`): 16 lanes/token, FP16 `half2` zero-I2FP `0x6400` (`1024.0h`) unpack for QK, pure FP32 V accumulation, separate `sink_tail` kernel to eliminate I-cache bloat.
    - Exact path (`K8V4` or `OZAKI_Q=true`): 32 lanes/token pure FP32 FMA.
    - **Zero-Sync CUDA-Graph-Safe `OZAKI_Q` Auto-Switch**: `seal` and `quant_pack_extend` atomically `atomicOr` a per-layer GPU flag when `page_half > 32.0`; decode launches `fast_k4` (early-exit if flag set) + `exact` (early-exit if flag clear) back-to-back inside the same captured CUDA Graph with zero host sync.
-3. **Zero-Duplicate SGLang `0.5.19` Pool (`GB10ZeroDupFullKVPool`)**: Replaces both `HybridLinearKVPool`'s full-attention sub-pool (`Qwen3.8-27B`) and `MHATokenToKVPool` (`Qwen2.5-7B`, `Llama-3-8B`), reporting exact bytes/token (`+6%` rounding margin) directly to `DefaultPoolConfigurator`. Uses a 1-layer shared BF16 prefix workspace + fused CUDA `quant_pack_extend` / `dequant_prefix` kernels and event+3-step-guarded deferred `free_rows` (race-free under `event_loop_overlap`).
+3. **Multi-Draft Speculative Verification Kernel (`v0.7.0`, `csrc/dualuse_spec_verify.cu` `v9.1`)**: Non-mutating causal verification over sealed `P32 K4V4 D=128` pages (`q_len ∈ {1..32}`, arbitrary `G ∈ {4, 7, 16}`), direct `scale=1.0` `e4m3` FP8 `m16n8k32` Tensor-Core MMA with `ldmatrix.x4` and `21.5 KB` union SMEM double-buffered software pipeline, fused exact BF16→FP32 TC `sink/tail/causal-draft` in `split_id == 0`, 48-SM wave-aligned Split-K, **0 B register spills** across all 5 kernels, and separate zero-sync `spec_fp8_unsafe_flags_gpu` (`|mid| + half > 32.0`) fallback to BF16 TC.
+4. **Zero-Duplicate SGLang `0.5.19` Pool (`GB10ZeroDupFullKVPool`)**: Replaces both `HybridLinearKVPool`'s full-attention sub-pool (`Qwen3.8-27B`) and `MHATokenToKVPool` (`Qwen2.5-7B`, `Llama-3-8B`), reporting exact bytes/token (`+6%` rounding margin) directly to `DefaultPoolConfigurator`. Uses a 1-layer shared BF16 prefix workspace + fused CUDA `quant_pack_extend` / `dequant_prefix` kernels and event+3-step-guarded deferred `free_rows` (race-free under `event_loop_overlap`).
 
 ---
 
@@ -76,6 +77,43 @@ Engineered for high-capacity, bandwidth-constrained unified-memory GPUs (**NVIDI
 
 *\*`sgl_fp8` used SGLang's default uncalibrated `fp8_e4m3` (`scale=1.0`). Offline-calibrated FP8 scaling factors are expected to recover much higher accuracy; the table specifically demonstrates that `gb10_full` achieves lossless accuracy **without offline calibration**.*
 
+### 5. `v0.7.0` Multi-Draft Speculative Verification (`v9.1`) vs Frozen `FlashInfer 0.7.7` (Cold L2, `P32 K4V4 D=128`)
+
+| Suite / Summary | Metric | Result | Notes |
+| :--- | :---: | :---: | :--- |
+| **All 13 shapes** | Geomean vs `FI_FP8` | **0.993×** (`5/13` wins) | **1.68×** smaller KV VRAM than FP8 |
+| **Primary (`G=16, q=16`, 8 shapes)** | Geomean vs `FI_FP8` / **`FI_BF16`** | 0.951× / **1.270×** | Beats BF16 on **`8/8` primary** (`12/13` total) |
+| **OOD `q_len` (`q=4, 8, 32`)** | Geomean vs `FI_FP8` | **1.031×** | `q=4`: **1.173×** FP8 / **1.995×** BF16; `q=8`: **1.001×** FP8 / **1.692×** BF16 |
+| **OOD `G` (`G=4, 7`, `q=16`)** | Geomean vs `FI_FP8` | **1.112×** | `Llama-3-8B G=4`: **1.175×** FP8 / **2.161×** BF16; `Qwen2.5-7B G=7`: **1.052×** FP8 / **1.920×** BF16 |
+| **High-batch (`B=16, L=16K, q=16`)** | Latency vs `FI_FP8` / `FI_BF16` | **1.221×** / **1.273×** | `935.6 us` vs `1142.5 us` FP8 / `1190.7 us` BF16 |
+| **CUDA-Graph replay (`B=4, L=16K, q=16`)** | Cold-L2 replay | **259.8 us** | `max_abs_vs_eager = 0.0` (bit-exact) |
+
+### 6. `v0.7.0` Real-Weights E2E Speculative Verification (`Qwen2.5-1.5B-Instruct`, 28/28 Full-Attn Layers, `q=15`)
+
+| Check | `L=1024` | `L=4096` | `L=8192` |
+| :--- | :---: | :---: | :---: |
+| Top-1 token match vs BF16 Ref | 238/240 (`99.17%`) | 239/240 (`99.58%`) | 236/240 (`98.33%`) |
+| Exact `accepted_len` match (16 rounds) | **16/16 (`100%`)** | **16/16 (`100%`)** | **16/16 (`100%`)** |
+| Exact accepted token sequence match | **16/16 (`100%`)** | **16/16 (`100%`)** | **16/16 (`100%`)** |
+| Mean KL(`p_ref` \|\| `p_du`) / `seq_len` drift / leaks | `0.00089` / `0` / none | `0.00093` / `0` / none | `0.00151` / `0` / none |
+| Zero-sync `spec_fp8_unsafe_flags_gpu` tripped | `[0, 1, 7, 15]` (4/28) | `[0, 1, 7, 15]` (4/28) | `[0, 1, 7, 15]` (4/28) |
+
+- **Needle-in-a-Haystack (`8,045` tok, passkey `739481`)**: Both BF16 Ref and closed-loop `DualUse-BBox v9.1` recovered `739481` identically (`du_spec15_accepted_len = 13`, `exact_match_ref = True`).
+- **28-layer KV footprint (`L=8192`)**: `66.5 MB` (`B=1`) / `266.0 MB` (`B=4`) vs BF16 `224.0 MB` / `896.0 MB` (**`3.368×` compression**). Cold-L2 28-layer latency vs PyTorch masked BF16 SDPA: `1.363 ms` vs `13.309 ms` (`B=1`) and `3.311 ms` vs `13.285 ms` (`B=4`). *(Note: PyTorch SDPA with an explicit boolean mask falls back to its slower masked kernel path; compare against `FlashInfer 0.7.7` in Table 5 for a tuned baseline.)*
+
+```python
+from gb10_paged_kv import (
+    PagedBlockTableQuantKVCache,
+    commit_spec_accepted,
+    dualuse_spec_verify_forward,
+)
+
+# Non-mutating multi-draft causal verification (sealed pages stay untouched)
+out = dualuse_spec_verify_forward(cache, req_ids, layer_idx, q_spec, k_spec, v_spec, ozaki_q="auto")
+# Commit only accepted prefixes [0..accepted_len); rejected tails are discarded in O(1)
+commit_spec_accepted(cache, req_ids, layer_idx, k_spec, v_spec, accepted_lens)
+```
+
 ---
 
 ## Installation
@@ -95,8 +133,11 @@ Requirements: Linux, Python >= 3.10, PyTorch >= 2.4 with CUDA, Triton >= 3.0, an
 ```bash
 # Standalone CUDA-Graph, ExtendPack, DequantPrefix & Mid-Graph OZAKI_Q Auto-Switch tests
 python3 -m gb10_paged_kv.test_cuda_graph
-# Cold-L2 single-kernel benchmark vs FlashInfer 0.6.18 FP8
+# v0.7.0 Multi-draft speculative verification: 42 shapes + +/-200 outliers + 5,000-step rollback fuzzer
+PYTHONPATH=. python3 gb10_paged_kv/test_spec_verify.py
+# Cold-L2 single-kernel benchmarks vs FlashInfer
 PYTHONPATH=. python3 benchmarks/phase16_step1_d128_vs_flashinfer.py
+PYTHONPATH=. python3 gb10_paged_kv/bench_spec_verify_vs_flashinfer.py --tag check
 # Pinned SGLang 0.5.19 whole-system benchmarks (isolated port 30099; set QWEN7B_MODEL_DIR if local)
 python3 benchmarks/phase15_sglang_whole_system_bench.py --modes gb10_full sgl_bf16 sgl_fp8
 python3 benchmarks/phase16_step2_qwen7b_whole_system_bench.py --modes gb10_full sgl_bf16 sgl_fp8
@@ -110,7 +151,7 @@ python3 benchmarks/phase16_step3_qwen7b_ruler64_blind.py --modes sgl_bf16 sgl_fp
 
 - **Version-pinned SGLang hooks**: `sitecustomize.py` patches internal SGLang `0.5.19` interfaces (`HybridLinearKVPool`, `KVCacheConfigurator._build_mha_kv_pool`, `DefaultPoolConfigurator._compute_cell_size`). Use the pinned container image SHA-256 above rather than unpinned upgrades.
 - **GB10-tuned**: Micro-architecture tuning targets `sm_121` (227 GB/s LPDDR5X); H100/B200 HBM3e Tensor-Core FP8/FP4 speedups require separate evaluation.
-- **Feature scope**: Single-GPU (`TP=1`), `--disable-radix-cache`, full-attention models only (no MLA, SWA, speculative `target_verify`, or multimodal vision KV paths yet).
+- **Feature scope**: Single-GPU (`TP=1`), `--disable-radix-cache`, full-attention models only. The SGLang `0.5.19` reference integration currently wires up decode only (`dualuse_wpg.cu`); `v0.7.0`'s speculative verification kernel (`dualuse_spec_verify.cu`) is validated standalone (`42/42` + `5,000`-step fuzzer + `FlashInfer 0.7.7` cold-L2 + `Qwen2.5-1.5B-Instruct` 28-layer real-weights E2E), while live SGLang `DFlashWorkerV2` / `SWAKVPool` integration on `Muse-Glimmer-1.5-30B` (`dev-muse-glimmer-15`) has **not** yet been run.
 - **Short single-user chat**: At `B=1, L<8K`, decoding is dominated by model weight bandwidth, not KV-Cache bandwidth.
 - **Soak & calibration scope**: Tested on fixed benchmark shapes + `N=64` RULER + `N=16` CoT blind suites; 24–72h random-arrival soak tests and offline-calibrated FP8 head-to-head baselines remain future work.
 

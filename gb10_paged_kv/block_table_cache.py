@@ -62,6 +62,7 @@ class PagedBlockTableQuantKVCache:
         self.ozaki_q = ozaki_q
         self.ozaki_half_threshold = float(ozaki_half_threshold)
         self._layer_needs_ozaki: List[bool] = [False] * int(num_layers)
+        self._layer_needs_spec_bf16: List[bool] = [False] * int(num_layers)
 
         self.num_layers = int(num_layers)
         self.h_q = int(num_q_heads)
@@ -162,6 +163,8 @@ class PagedBlockTableQuantKVCache:
         )
         # Per-layer atomic GPU OZAKI_Q flags (zero sync!) + pinned host shadow for async polling
         self.ozaki_flags_gpu = torch.zeros((self.num_layers,), dtype=torch.int32, device=device)
+        # Separate flag for spec-verify direct FP8: trips on |mid| + half > threshold without slowing dualuse_wpg
+        self.spec_fp8_unsafe_flags_gpu = torch.zeros((self.num_layers,), dtype=torch.int32, device=device)
         self._ozaki_flags_cpu = torch.zeros((self.num_layers,), dtype=torch.int32, pin_memory=torch.cuda.is_available())
         self._ozaki_poll_ev: Optional[torch.cuda.Event] = None
         self._max_splits = max_s
@@ -439,7 +442,9 @@ class PagedBlockTableQuantKVCache:
         self._free_slots.append(slot)
         if not self.req_to_slot:
             self._layer_needs_ozaki = [False] * self.num_layers
+            self._layer_needs_spec_bf16 = [False] * self.num_layers
             self.ozaki_flags_gpu.zero_()
+            self.spec_fp8_unsafe_flags_gpu.zero_()
             self._ozaki_poll_ev = None
 
     def fork_prefix(self, src_req_id: str, dst_req_id: str) -> int:
@@ -501,6 +506,12 @@ class PagedBlockTableQuantKVCache:
             if bool((half_bf16 > self.ozaki_half_threshold).any().item()):
                 self._layer_needs_ozaki[layer_idx] = True
                 self.ozaki_flags_gpu[layer_idx].fill_(1)
+                self._layer_needs_spec_bf16[layer_idx] = True
+                self.spec_fp8_unsafe_flags_gpu[layer_idx].fill_(1)
+        if self.ozaki_q == "auto" and not self._layer_needs_spec_bf16[layer_idx]:
+            if bool(((mid_bf16.abs() + half_bf16) > self.ozaki_half_threshold).any().item()):
+                self._layer_needs_spec_bf16[layer_idx] = True
+                self.spec_fp8_unsafe_flags_gpu[layer_idx].fill_(1)
 
     def _quant_pack_v_pages(self, layer_idx: int, phys_ids: List[int], vf: torch.Tensor) -> None:
         # vf: (N, h_kv, page_size, head_dim)
