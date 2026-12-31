@@ -8,14 +8,20 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import sys
+import time
 import types
-from typing import Any, Iterator, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 import torch
 import torch.nn.functional as F
 
 from .block_table_cache import PagedBlockTableQuantKVCache
 from .cache import DualUseQuantPagedKVCache, StaticPagedKVCache
+from .cuda_spec_verify_backend import (
+    commit_spec_accepted as _commit_spec_accepted,
+    dualuse_spec_verify_forward,
+)
+from .spec_drafters import AdaptiveNgramDrafter
 
 
 def _rotate_half(x: torch.Tensor) -> torch.Tensor:
@@ -262,6 +268,8 @@ class ContinuousBatchSession:
         self._saved: List[Tuple[Any, bool, Any]] = []
         self._mode: str = "decode"
         self._req_ids: list = []
+        self._spec_ozaki_q: str = "auto"
+        self._pending_spec_kv: Dict[int, Tuple[torch.Tensor, torch.Tensor]] = {}
 
     def __enter__(self) -> "ContinuousBatchSession":
         sess = self
@@ -293,6 +301,20 @@ class ContinuousBatchSession:
                     sess.bt_cache.extend_request(rid, layer_idx, key_states, value_states)
                     attn_output = sess.bt_cache.attend_causal_chunk(rid, layer_idx, query_states)
                     attn_output = attn_output.transpose(1, 2).contiguous()
+                elif sess._mode == "spec_verify":
+                    q_spec = query_states.transpose(1, 2).contiguous()
+                    k_spec = key_states.transpose(1, 2).contiguous()
+                    v_spec = value_states.transpose(1, 2).contiguous()
+                    sess._pending_spec_kv[layer_idx] = (k_spec, v_spec)
+                    attn_output = dualuse_spec_verify_forward(
+                        sess.bt_cache,
+                        sess._req_ids,
+                        layer_idx,
+                        q_spec,
+                        k_spec,
+                        v_spec,
+                        ozaki_q=sess._spec_ozaki_q,
+                    )
                 else:
                     sess.bt_cache.append_decode_batch(sess._req_ids, layer_idx, key_states, value_states)
                     attn_output = sess.bt_cache.decode_batch(
@@ -364,3 +386,136 @@ class ContinuousBatchSession:
         self._req_ids = req_ids
         self.bt_cache.prepare_decode_step(req_ids, use_quest=self.use_quest, budget_tokens=self.budget_tokens)
         return self.model(input_ids=input_ids, position_ids=position_ids, use_cache=False, **kwargs)
+
+    def spec_verify_step(
+        self,
+        req_ids: list,
+        input_ids: torch.Tensor,
+        position_ids: torch.Tensor,
+        *,
+        ozaki_q: str = "auto",
+        **kwargs: Any,
+    ) -> Any:
+        """Run fused multi-draft speculative verification WITHOUT mutating sealed pages."""
+        self._mode = "spec_verify"
+        self._req_ids = list(req_ids)
+        self._spec_ozaki_q = ozaki_q
+        self._pending_spec_kv.clear()
+        return self.model(input_ids=input_ids, position_ids=position_ids, use_cache=False, **kwargs)
+
+    def commit_spec_accepted(self, req_ids: list, accepted_lens: Sequence[int]) -> None:
+        """Commit only accepted prefix [0..accepted_len) per request using stashed K/V."""
+        for layer_idx, (k_spec, v_spec) in self._pending_spec_kv.items():
+            _commit_spec_accepted(self.bt_cache, req_ids, layer_idx, k_spec, v_spec, accepted_lens)
+        self._pending_spec_kv.clear()
+
+    @torch.inference_mode()
+    def generate_ngram_spec(
+        self,
+        req_id: str,
+        prompt_ids: torch.Tensor,
+        *,
+        max_new_tokens: int = 128,
+        n_gram: int = 4,
+        max_draft_tokens: int = 16,
+        eos_token_id: Optional[int] = None,
+        chunk_size: int = 2048,
+        ozaki_q: str = "auto",
+        free_on_exit: bool = True,
+    ) -> Dict[str, Any]:
+        """Greedy generation via zero-draft adaptive N-gram speculative verification."""
+        if prompt_ids.ndim != 2 or int(prompt_ids.shape[0]) != 1:
+            raise ValueError(f"Expected prompt_ids shape [1, L], got {tuple(prompt_ids.shape)}")
+        if max_new_tokens <= 0:
+            if free_on_exit:
+                self.bt_cache.free_request(req_id)
+            return {
+                "tokens": [],
+                "steps": 0,
+                "accepted_tokens": 0,
+                "alpha": 0.0,
+                "elapsed_s": 0.0,
+                "tok_per_s": 0.0,
+            }
+
+        device = prompt_ids.device
+        is_cuda = device.type == "cuda"
+        drafter = AdaptiveNgramDrafter(n_gram=n_gram, max_draft_tokens=max_draft_tokens)
+        steps = 0
+        accepted_total = 0
+        gen: List[int] = []
+        elapsed_s = 0.0
+
+        try:
+            drafter.reset(prompt_ids[0].tolist())
+            cur_len = int(prompt_ids.shape[1])
+            out = self.prefill_chunked(req_id, prompt_ids, chunk_size=chunk_size)
+            next_tok = int(out.logits[0, -1].argmax().item())
+            gen.append(next_tok)
+            drafter.append([next_tok])
+
+            if eos_token_id is not None and next_tok == int(eos_token_id):
+                return {
+                    "tokens": gen,
+                    "steps": 0,
+                    "accepted_tokens": 0,
+                    "alpha": 0.0,
+                    "elapsed_s": 0.0,
+                    "tok_per_s": 0.0,
+                }
+
+            if is_cuda:
+                torch.cuda.synchronize(device)
+            t0 = time.perf_counter()
+
+            while len(gen) < max_new_tokens:
+                draft = drafter.propose()
+                verify_seq = [gen[-1]] + draft
+                q_len = len(verify_seq)
+                inp = torch.tensor([verify_seq], dtype=torch.long, device=device)
+                pos = torch.arange(cur_len, cur_len + q_len, dtype=torch.long, device=device).unsqueeze(0)
+                out = self.spec_verify_step([req_id], inp, pos, ozaki_q=ozaki_q)
+                preds = out.logits[0].argmax(dim=-1).tolist()
+
+                n_acc = 0
+                while n_acc < len(draft) and preds[n_acc] == draft[n_acc]:
+                    n_acc += 1
+                bonus = int(preds[n_acc])
+                commit_n = 1 + n_acc
+                self.commit_spec_accepted([req_id], [commit_n])
+                cur_len += commit_n
+                steps += 1
+                accepted_total += commit_n
+
+                emitted = draft[:n_acc] + [bonus]
+                stopped = False
+                if eos_token_id is not None:
+                    eos_id = int(eos_token_id)
+                    if eos_id in emitted:
+                        emitted = emitted[: emitted.index(eos_id) + 1]
+                        stopped = True
+
+                remaining = max_new_tokens - len(gen)
+                if len(emitted) > remaining:
+                    emitted = emitted[:remaining]
+                gen.extend(emitted)
+                drafter.append(emitted)
+                if stopped:
+                    break
+
+            if is_cuda:
+                torch.cuda.synchronize(device)
+            elapsed_s = time.perf_counter() - t0
+        finally:
+            if free_on_exit:
+                self.bt_cache.free_request(req_id)
+
+        n_decode = max(0, len(gen) - 1)
+        return {
+            "tokens": gen,
+            "steps": steps,
+            "accepted_tokens": accepted_total,
+            "alpha": round(accepted_total / steps, 3) if steps > 0 else 0.0,
+            "elapsed_s": round(elapsed_s, 4),
+            "tok_per_s": round(n_decode / max(elapsed_s, 1e-6), 2) if n_decode > 0 else 0.0,
+        }

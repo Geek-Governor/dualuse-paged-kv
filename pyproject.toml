@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gb10-paged-kv"
-version = "0.7.0"
+version = "0.8.0"
 description = "Generalized D128/D256 DualUse-BBox quantized paged KV-cache, zero-sync OZAKI_Q CUDA warp-per-g & multi-draft speculative verification kernels, CoW block-table continuous batching & pinned SGLang 0.5.19 reference integration for NVIDIA GB10"
 readme = "README.md"
 license = {text = "Apache-2.0"}

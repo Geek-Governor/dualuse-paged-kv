@@ -1,6 +1,6 @@
 """gb10_paged_kv: Zero-Copy Paged KV-Cache, Generalized D128/D256 CUDA warp-per-g & Multi-Draft Speculative Verification Kernels for NVIDIA GB10."""
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 from .block_table_cache import PagedBlockTableQuantKVCache
 from .cache import DualUseQuantPagedKVCache, StaticPagedKVCache
@@ -18,6 +18,12 @@ from .cuda_wpg_backend import (
     load_wpg_lib,
     recommended_wpg_num_splits,
     wpg_is_available,
+)
+from .spec_drafters import (
+    AdaptiveNgramDrafter,
+    Q4ShortlistLMHead,
+    load_q4_lm_head_lib,
+    quantize_q4_g32,
 )
 from .hf_patch import ContinuousBatchSession, patch_hf_attention, patch_hf_continuous_batch
 from .profiler import (
@@ -48,6 +54,10 @@ __all__ = [
     "recommended_spec_num_splits",
     "dualuse_spec_verify_forward",
     "commit_spec_accepted",
+    "AdaptiveNgramDrafter",
+    "Q4ShortlistLMHead",
+    "load_q4_lm_head_lib",
+    "quantize_q4_g32",
     "analyze_cubin_sass",
     "extract_triton_kernel_stats",
     "probe_ncu_status",

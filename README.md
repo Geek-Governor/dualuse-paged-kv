@@ -1,6 +1,6 @@
 # `dualuse-paged-kv`
 
-**Zero-calibration INT4/INT8 Paged KV-Cache & Multi-Draft Speculative Verification CUDA/Triton library** (Python package: `gb10_paged_kv` **v0.7.0**) with a reference integration pinned to **SGLang v0.5.19**.
+**Zero-calibration INT4/INT8 Paged KV-Cache, Multi-Draft Speculative Verification & Adaptive N-gram Speculative Decoding CUDA/Triton library** (Python package: `gb10_paged_kv` **v0.8.0**) with a reference integration pinned to **SGLang v0.5.19**.
 
 Engineered for high-capacity, bandwidth-constrained unified-memory GPUs (**NVIDIA GB10 / DGX Spark**, 128 GB LPDDR5X unified memory, 48 SMs, `sm_121`, measured `227.3 GB/s` DRAM read ceiling).
 
@@ -16,7 +16,8 @@ Engineered for high-capacity, bandwidth-constrained unified-memory GPUs (**NVIDI
    - Exact path (`K8V4` or `OZAKI_Q=true`): 32 lanes/token pure FP32 FMA.
    - **Zero-Sync CUDA-Graph-Safe `OZAKI_Q` Auto-Switch**: `seal` and `quant_pack_extend` atomically `atomicOr` a per-layer GPU flag when `page_half > 32.0`; decode launches `fast_k4` (early-exit if flag set) + `exact` (early-exit if flag clear) back-to-back inside the same captured CUDA Graph with zero host sync.
 3. **Multi-Draft Speculative Verification Kernel (`v0.7.0`, `csrc/dualuse_spec_verify.cu` `v9.1`)**: Non-mutating causal verification over sealed `P32 K4V4 D=128` pages (`q_len ∈ {1..32}`, arbitrary `G ∈ {4, 7, 16}`), direct `scale=1.0` `e4m3` FP8 `m16n8k32` Tensor-Core MMA with `ldmatrix.x4` and `21.5 KB` union SMEM double-buffered software pipeline, fused exact BF16→FP32 TC `sink/tail/causal-draft` in `split_id == 0`, 48-SM wave-aligned Split-K, **0 B register spills** across all 5 kernels, and separate zero-sync `spec_fp8_unsafe_flags_gpu` (`|mid| + half > 32.0`) fallback to BF16 TC.
-4. **Zero-Duplicate SGLang `0.5.19` Pool (`GB10ZeroDupFullKVPool`)**: Replaces both `HybridLinearKVPool`'s full-attention sub-pool (`Qwen3.8-27B`) and `MHATokenToKVPool` (`Qwen2.5-7B`, `Llama-3-8B`), reporting exact bytes/token (`+6%` rounding margin) directly to `DefaultPoolConfigurator`. Uses a 1-layer shared BF16 prefix workspace + fused CUDA `quant_pack_extend` / `dequant_prefix` kernels and event+3-step-guarded deferred `free_rows` (race-free under `event_loop_overlap`).
+4. **Adaptive N-gram Drafter & `sm_121` `Q4_G32` Shortlist LM-Head (`v0.8.0`, `spec_drafters.py`, `csrc/q4g32_lm_head.cu`)**: O(1) incremental `AdaptiveNgramDrafter` + symmetric group-32 INT4 packed GEMV/thin-GEMM LM-head (`M>=1`, `max_abs_err=1.907e-6` vs FP32 dequant) integrated into `ContinuousBatchSession.generate_ngram_spec(...)` for zero-external-draft speculative decoding.
+5. **Zero-Duplicate SGLang `0.5.19` Pool (`GB10ZeroDupFullKVPool`)**: Replaces both `HybridLinearKVPool`'s full-attention sub-pool (`Qwen3.8-27B`) and `MHATokenToKVPool` (`Qwen2.5-7B`, `Llama-3-8B`), reporting exact bytes/token (`+6%` rounding margin) directly to `DefaultPoolConfigurator`. Uses a 1-layer shared BF16 prefix workspace + fused CUDA `quant_pack_extend` / `dequant_prefix` kernels and event+3-step-guarded deferred `free_rows` (race-free under `event_loop_overlap`).
 
 ---
 
@@ -114,6 +115,30 @@ out = dualuse_spec_verify_forward(cache, req_ids, layer_idx, q_spec, k_spec, v_s
 commit_spec_accepted(cache, req_ids, layer_idx, k_spec, v_spec, accepted_lens)
 ```
 
+### 7. `v0.8.0` Adaptive N-gram Speculative Decoding & `Q4_G32` Shortlist LM-Head (`Qwen2.5-1.5B-Instruct`, `L=4096`)
+
+| Workload / Check | AR Baseline | `K=16` N-gram Spec | Speedup / Metric | Notes |
+| :--- | :---: | :---: | :---: | :--- |
+| **`code_edit`** (128 tok) | `51.06 tok/s` | **`336.60 tok/s`** | **`6.59×`** | `α = 7.471`, **`100%` greedy agreement** |
+| **`prose_creative`** (128 tok) | — | — | **`1.08×`** | Zero drag; BF16 `q_len>1` GEMM vs `q_len=1` GEMV near-tie flip at token `49` |
+| **`Q4ShortlistLMHead`** (`sm_121`) | — | — | `max_abs_err = 1.907e-6` | Symmetric group-32 INT4 packed GEMV/thin-GEMM (`M>=1`) vs FP32 dequant |
+| **Memory & stability** | — | Peak **`4.35 GiB`** | **`0` block leaks** | Full warmup + `code_edit` + `prose_creative` cycle |
+
+```python
+from gb10_paged_kv import ContinuousBatchSession, Q4ShortlistLMHead
+
+with ContinuousBatchSession(model, bt_cache) as sess:
+    out = sess.generate_ngram_spec(
+        req_id="req-0",
+        prompt_ids=prompt_ids,  # shape [1, L]
+        max_new_tokens=128,
+        n_gram=3,
+        max_draft_tokens=16,
+    )
+# Optional: shortlist LM-head using symmetric group-32 INT4 weights on sm_121
+short_head = Q4ShortlistLMHead.from_lm_head(model.lm_head, vocab_shortlist=65536)
+```
+
 ---
 
 ## Installation
@@ -135,6 +160,8 @@ Requirements: Linux, Python >= 3.10, PyTorch >= 2.4 with CUDA, Triton >= 3.0, an
 python3 -m gb10_paged_kv.test_cuda_graph
 # v0.7.0 Multi-draft speculative verification: 42 shapes + +/-200 outliers + 5,000-step rollback fuzzer
 PYTHONPATH=. python3 gb10_paged_kv/test_spec_verify.py
+# v0.8.0 AdaptiveNgramDrafter parity, Q4_G32 LM-head parity & Qwen2.5-1.5B E2E (set QWEN15B_MODEL_DIR if local)
+PYTHONPATH=. QWEN15B_MODEL_DIR=/path/to/Qwen2.5-1.5B-Instruct python3 gb10_paged_kv/test_spec_drafters.py
 # Cold-L2 single-kernel benchmarks vs FlashInfer
 PYTHONPATH=. python3 benchmarks/phase16_step1_d128_vs_flashinfer.py
 PYTHONPATH=. python3 gb10_paged_kv/bench_spec_verify_vs_flashinfer.py --tag check
@@ -151,7 +178,7 @@ python3 benchmarks/phase16_step3_qwen7b_ruler64_blind.py --modes sgl_bf16 sgl_fp
 
 - **Version-pinned SGLang hooks**: `sitecustomize.py` patches internal SGLang `0.5.19` interfaces (`HybridLinearKVPool`, `KVCacheConfigurator._build_mha_kv_pool`, `DefaultPoolConfigurator._compute_cell_size`). Use the pinned container image SHA-256 above rather than unpinned upgrades.
 - **GB10-tuned**: Micro-architecture tuning targets `sm_121` (227 GB/s LPDDR5X); H100/B200 HBM3e Tensor-Core FP8/FP4 speedups require separate evaluation.
-- **Feature scope**: Single-GPU (`TP=1`), `--disable-radix-cache`, full-attention models only. The SGLang `0.5.19` reference integration currently wires up decode only (`dualuse_wpg.cu`); `v0.7.0`'s speculative verification kernel (`dualuse_spec_verify.cu`) is validated standalone (`42/42` + `5,000`-step fuzzer + `FlashInfer 0.7.7` cold-L2 + `Qwen2.5-1.5B-Instruct` 28-layer real-weights E2E), while live SGLang `DFlashWorkerV2` / `SWAKVPool` integration on `Muse-Glimmer-1.5-30B` (`dev-muse-glimmer-15`) has **not** yet been run.
+- **Feature scope**: Single-GPU (`TP=1`), `--disable-radix-cache`, full-attention models only. The SGLang `0.5.19` reference integration currently wires up decode only (`dualuse_wpg.cu`); `v0.7.0`'s speculative verification kernel (`dualuse_spec_verify.cu`) and `v0.8.0`'s `AdaptiveNgramDrafter` + `Q4ShortlistLMHead` (`hf_patch.py`, `spec_drafters.py`, `q4g32_lm_head.cu`) are validated standalone (not yet upstreamed into SGLang/vLLM; live SGLang `DFlashWorkerV2` / `SWAKVPool` integration on `Muse-Glimmer-1.5-30B` has **not** yet been run).
 - **Short single-user chat**: At `B=1, L<8K`, decoding is dominated by model weight bandwidth, not KV-Cache bandwidth.
 - **Soak & calibration scope**: Tested on fixed benchmark shapes + `N=64` RULER + `N=16` CoT blind suites; 24–72h random-arrival soak tests and offline-calibrated FP8 head-to-head baselines remain future work.
 
