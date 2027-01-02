@@ -102,6 +102,8 @@ def load_fp8_prefill_lib(*, force_rebuild: bool = False) -> Tuple[ctypes.CDLL, D
         ctypes.c_void_p,   # v_out (bf16*)
         ctypes.c_int,      # chunk_pages
         ctypes.c_int,      # page_elems
+        ctypes.c_int64,    # k_page_stride
+        ctypes.c_int64,    # v_page_stride
         ctypes.c_float,    # k_scale
         ctypes.c_float,    # v_scale
         ctypes.c_size_t,   # stream_ptr
@@ -132,14 +134,35 @@ def gather_widen_fp8_to_bf16(
     k_scale: float,
     v_scale: float,
 ) -> None:
-    """Gather `len(page_indices)` FP8 E4M3 pages into BF16 `(k_out, v_out)` in one launch."""
+    """Gather `len(page_indices)` FP8 E4M3 pages into BF16 `(k_out, v_out)` in one launch.
+
+    Supports both contiguous split caches `[P, H, N, D]` / `[P, N, H, D]` and interleaved
+    views such as `k_fp8 = cache[:, 0], v_fp8 = cache[:, 1]` from `[P, 2, H, N, D]` by
+    passing explicit physical page strides `stride(0)` (requires inner pages to be contiguous).
+    """
     lib, _ = load_fp8_prefill_lib()
     chunk_pages = int(page_indices.numel())
     if chunk_pages == 0:
         return
+    if k_fp8.ndim < 2 or v_fp8.shape != k_fp8.shape:
+        raise ValueError(f"Expected matching >=2D K/V FP8 tensors, got {tuple(k_fp8.shape)} and {tuple(v_fp8.shape)}")
+    if k_fp8.dtype != torch.float8_e4m3fn or v_fp8.dtype != torch.float8_e4m3fn:
+        raise ValueError(f"Expected float8_e4m3fn K/V inputs, got {k_fp8.dtype} and {v_fp8.dtype}")
+    if k_out.dtype != torch.bfloat16 or v_out.dtype != torch.bfloat16:
+        raise ValueError(f"Expected bfloat16 K/V outputs, got {k_out.dtype} and {v_out.dtype}")
+    if not k_out.is_contiguous() or not v_out.is_contiguous():
+        raise ValueError("k_out and v_out must be contiguous")
+    if k_out.shape[0] < chunk_pages or v_out.shape[0] < chunk_pages or k_out.shape[1:] != k_fp8.shape[1:] or v_out.shape[1:] != v_fp8.shape[1:]:
+        raise ValueError(f"Output scratch shape mismatch: k_out={tuple(k_out.shape)}, v_out={tuple(v_out.shape)}, chunk_pages={chunk_pages}, page_shape={tuple(k_fp8.shape[1:])}")
+    if not k_fp8[0].is_contiguous() or not v_fp8[0].is_contiguous():
+        raise ValueError("Inner pages of k_fp8 and v_fp8 must be contiguous")
+    page_elems = int(k_fp8[0].numel())
+    k_page_stride = int(k_fp8.stride(0))
+    v_page_stride = int(v_fp8.stride(0))
+    if k_page_stride < page_elems or v_page_stride < page_elems:
+        raise ValueError(f"Invalid physical page strides: k_stride={k_page_stride}, v_stride={v_page_stride}, page_elems={page_elems}")
     if page_indices.dtype != torch.int32 or not page_indices.is_contiguous():
         page_indices = page_indices.to(torch.int32).contiguous()
-    page_elems = int(k_fp8[0].numel())
     stream_ptr = int(torch.cuda.current_stream(k_fp8.device).cuda_stream)
     rc = lib.launch_gather_widen_fp8_to_bf16(
         k_fp8.data_ptr(),
@@ -149,6 +172,8 @@ def gather_widen_fp8_to_bf16(
         v_out.data_ptr(),
         chunk_pages,
         page_elems,
+        k_page_stride,
+        v_page_stride,
         float(k_scale),
         float(v_scale),
         stream_ptr,
@@ -164,6 +189,24 @@ def merge_state_fp32_log2(
     lse_new_f32: torch.Tensor,
 ) -> None:
     """Fused CUDA in-place online log2-LSE merge in FP32 (`[Q, H, D]`, `[Q, H]`)."""
+    if o_acc_f32.dtype != torch.float32 or lse_acc_f32.dtype != torch.float32 or lse_new_f32.dtype != torch.float32:
+        raise ValueError(
+            f"Expected float32 accumulators/LSE, got o_acc={o_acc_f32.dtype}, lse_acc={lse_acc_f32.dtype}, lse_new={lse_new_f32.dtype}"
+        )
+    if o_new_bf16.dtype != torch.bfloat16:
+        raise ValueError(f"Expected bfloat16 o_new_bf16, got {o_new_bf16.dtype}")
+    if o_acc_f32.shape != o_new_bf16.shape or lse_acc_f32.shape != lse_new_f32.shape:
+        raise ValueError(
+            f"Shape mismatch: o_acc={tuple(o_acc_f32.shape)} vs o_new={tuple(o_new_bf16.shape)}, "
+            f"lse_acc={tuple(lse_acc_f32.shape)} vs lse_new={tuple(lse_new_f32.shape)}"
+        )
+    if (
+        not o_acc_f32.is_contiguous()
+        or not lse_acc_f32.is_contiguous()
+        or not o_new_bf16.is_contiguous()
+        or not lse_new_f32.is_contiguous()
+    ):
+        raise ValueError("All four merge_state_fp32_log2 buffers must be contiguous")
     lib, _ = load_fp8_prefill_lib()
     num_rows = int(lse_acc_f32.numel())
     head_dim = int(o_acc_f32.shape[-1])

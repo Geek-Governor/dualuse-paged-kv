@@ -1,6 +1,6 @@
 """gb10_paged_kv: Zero-Copy Paged KV-Cache, Generalized D128/D256 CUDA warp-per-g & Multi-Draft Speculative Verification Kernels for NVIDIA GB10."""
 
-__version__ = "0.9.0"
+__version__ = "0.9.1"
 
 from .block_table_cache import PagedBlockTableQuantKVCache
 from .cache import DualUseQuantPagedKVCache, StaticPagedKVCache

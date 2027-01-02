@@ -36,10 +36,10 @@ def _metrics(ref: torch.Tensor, out: torch.Tensor):
 def main() -> int:
     import flashinfer
 
-    assert __version__ == "0.9.0", f"Unexpected version: {__version__}"
+    assert __version__ == "0.9.1", f"Unexpected version: {__version__}"
     _, spill = load_fp8_prefill_lib(force_rebuild=True)
     assert spill["stores"] == 0 and spill["loads"] == 0, f"Register spill: {spill}"
-    print(f"[PASS] version=0.9.0, ptxas_spill={spill}", flush=True)
+    print(f"[PASS] version=0.9.1, ptxas_spill={spill}", flush=True)
 
     # 1. Bitwise exactness of fused gather_widen_fp8_to_bf16
     kp = (torch.randn((256, 4, 16, 256), dtype=torch.bfloat16, device="cuda") * 0.5).to(torch.float8_e4m3fn)
@@ -69,6 +69,31 @@ def main() -> int:
     assert float((o_ref - o_acc).abs().max().item()) < 1e-5
     assert float((l_ref - la).abs().max().item()) < 1e-5
     print("[PASS] merge_state_fp32_log2 exact (<1e-5)", flush=True)
+
+    # 2b. Reject strided merge buffers & non-contiguous inner pages (CodeRabbit v0.9.0 fixes)
+    base_acc = torch.randn((128, 24, 512), dtype=torch.float32, device="cuda")
+    try:
+        merge_state_fp32_log2(base_acc[..., ::2], la, o_new, ln)
+        raise AssertionError("Expected ValueError for strided o_acc_f32")
+    except ValueError:
+        pass
+    try:
+        gather_widen_fp8_to_bf16(kp[..., ::2], vp[..., ::2], idx, ko[..., ::2], vo[..., ::2], 1.125, 0.875)
+        raise AssertionError("Expected ValueError for non-contiguous inner pages")
+    except ValueError:
+        pass
+    print("[PASS] strided merge buffers and inner-page views rejected cleanly", flush=True)
+
+    # 2c. Interleaved [P, 2, H, N, D] KV cache view support (stride(0) == 2 * page_elems, zero full copy!)
+    inter = (torch.randn((256, 2, 4, 16, 256), dtype=torch.bfloat16, device="cuda") * 0.5).to(torch.float8_e4m3fn)
+    k_iv = inter[:, 0]
+    v_iv = inter[:, 1]
+    assert k_iv.stride(0) == 2 * k_iv[0].numel() and not k_iv.is_contiguous()
+    gather_widen_fp8_to_bf16(k_iv, v_iv, idx, ko, vo, 1.125, 0.875)
+    assert torch.equal(ko, (k_iv[idx.long()].float() * 1.125).to(torch.bfloat16))
+    assert torch.equal(vo, (v_iv[idx.long()].float() * 0.875).to(torch.bfloat16))
+    print("[PASS] interleaved [P, 2, H, N, D] gather_widen bitwise exact", flush=True)
+    del base_acc, inter, k_iv, v_iv
 
     # 3. End-to-end edge cases: HND, NHD, non-divisible, q_gt_chunk, ragged B=4
     ws = torch.empty(64 * 1024 * 1024, dtype=torch.uint8, device="cuda")

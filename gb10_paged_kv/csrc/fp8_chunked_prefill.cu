@@ -42,6 +42,8 @@ __global__ void gather_widen_fp8_e4m3_to_bf16_vec16_kernel(
     __nv_bfloat16* __restrict__ v_out,
     const int chunk_pages,
     const int vec_per_page,
+    const int64_t k_stride_vec16,
+    const int64_t v_stride_vec16,
     const float k_scale,
     const float v_scale
 ) {
@@ -52,7 +54,8 @@ __global__ void gather_widen_fp8_e4m3_to_bf16_vec16_kernel(
     const int32_t src_page = page_indices[dst_page];
     const float scale = is_v ? v_scale : k_scale;
 
-    const size_t src_page_off = static_cast<size_t>(src_page) * static_cast<size_t>(vec_per_page);
+    const int64_t src_stride = is_v ? v_stride_vec16 : k_stride_vec16;
+    const size_t src_page_off = static_cast<size_t>(src_page) * static_cast<size_t>(src_stride);
     const size_t dst_page_off = static_cast<size_t>(dst_page) * static_cast<size_t>(vec_per_page);
 
     const uint4* __restrict__ src_u4 = reinterpret_cast<const uint4*>(is_v ? v_fp8 : k_fp8) + src_page_off;
@@ -75,6 +78,8 @@ __global__ void gather_widen_fp8_e4m3_to_bf16_scalar_kernel(
     __nv_bfloat16* __restrict__ v_out,
     const int chunk_pages,
     const int page_elems,
+    const int64_t k_page_stride,
+    const int64_t v_page_stride,
     const float k_scale,
     const float v_scale
 ) {
@@ -85,9 +90,10 @@ __global__ void gather_widen_fp8_e4m3_to_bf16_scalar_kernel(
     const int32_t src_page = page_indices[dst_page];
     const float scale = is_v ? v_scale : k_scale;
 
+    const int64_t src_stride = is_v ? v_page_stride : k_page_stride;
     const __nv_fp8_e4m3* __restrict__ src =
         reinterpret_cast<const __nv_fp8_e4m3*>(is_v ? v_fp8 : k_fp8) +
-        static_cast<size_t>(src_page) * static_cast<size_t>(page_elems);
+        static_cast<size_t>(src_page) * static_cast<size_t>(src_stride);
     __nv_bfloat16* __restrict__ dst =
         (is_v ? v_out : k_out) +
         static_cast<size_t>(dst_page) * static_cast<size_t>(page_elems);
@@ -105,6 +111,8 @@ extern "C" int launch_gather_widen_fp8_to_bf16(
     void* v_out,
     int chunk_pages,
     int page_elems,
+    int64_t k_page_stride,
+    int64_t v_page_stride,
     float k_scale,
     float v_scale,
     uintptr_t stream_ptr
@@ -118,6 +126,8 @@ extern "C" int launch_gather_widen_fp8_to_bf16(
 
     const bool aligned16 =
         ((page_elems & 15) == 0) &&
+        ((k_page_stride & 15) == 0) &&
+        ((v_page_stride & 15) == 0) &&
         ((reinterpret_cast<uintptr_t>(k_fp8) & 15u) == 0u) &&
         ((reinterpret_cast<uintptr_t>(v_fp8) & 15u) == 0u) &&
         ((reinterpret_cast<uintptr_t>(k_out) & 15u) == 0u) &&
@@ -132,6 +142,8 @@ extern "C" int launch_gather_widen_fp8_to_bf16(
             static_cast<__nv_bfloat16*>(v_out),
             chunk_pages,
             page_elems >> 4,
+            k_page_stride >> 4,
+            v_page_stride >> 4,
             k_scale,
             v_scale
         );
@@ -144,6 +156,8 @@ extern "C" int launch_gather_widen_fp8_to_bf16(
             static_cast<__nv_bfloat16*>(v_out),
             chunk_pages,
             page_elems,
+            k_page_stride,
+            v_page_stride,
             k_scale,
             v_scale
         );
@@ -157,7 +171,7 @@ extern "C" int launch_gather_widen_fp8_to_bf16(
 //   lse_acc   [num_rows]           (read/write, float32, log2 base)
 //   o_new_bf16[num_rows, head_dim] (read-only,  bfloat16)
 //   lse_new   [num_rows]           (read-only,  float32, log2 base)
-// Zero shared memory, zero __syncthreads(), vectorized float4 + uint2 (4 elems/thread).
+// Zero shared memory, 1 __syncthreads() to prevent WAR race on lse_acc, vectorized float4 + uint2.
 // ---------------------------------------------------------------------------
 
 __global__ void merge_state_fp32_log2_vec4_kernel(
@@ -173,6 +187,7 @@ __global__ void merge_state_fp32_log2_vec4_kernel(
 
     const float la = lse_acc[row];
     const float ln = lse_new[row];
+    __syncthreads();  // ensure all threads read original lse_acc before thread 0 updates it
     if (isinf(ln) && ln < 0.0f) {
         return;
     }
@@ -233,6 +248,7 @@ __global__ void merge_state_fp32_log2_scalar_kernel(
 
     const float la = lse_acc[row];
     const float ln = lse_new[row];
+    __syncthreads();  // ensure all threads read original lse_acc before thread 0 updates it
     if (isinf(ln) && ln < 0.0f) {
         return;
     }
