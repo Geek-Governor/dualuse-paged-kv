@@ -44,7 +44,7 @@ def _naive_find_ngram_draft(history: List[int], n_gram: int, max_k: int) -> List
 
 
 def test_version_and_exports() -> None:
-    assert __version__ == "0.8.0", f"Unexpected version: {__version__}"
+    assert __version__ == "0.9.0", f"Unexpected version: {__version__}"
     print("[PASS] test_version_and_exports", flush=True)
 
 

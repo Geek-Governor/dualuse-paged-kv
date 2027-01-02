@@ -1,0 +1,257 @@
+{
+  "timestamp": "2027-01-02T12:45:27Z",
+  "flashinfer_version": "0.7.7",
+  "torch_version": "2.15.0+cu134",
+  "peak_gpu_gib": 2.07,
+  "merge_kernel": {
+    "spill": {
+      "stores": 0,
+      "loads": 0
+    },
+    "o_err": {
+      "max_abs": 1.1920928955078125e-07,
+      "rel_l2": 5.5678324173413785e-08,
+      "cosine": 1.0,
+      "bitwise_eq": false
+    },
+    "lse_max_abs": 0.0,
+    "ms": 2.093,
+    "effective_gbs": 240.48
+  },
+  "cases": [
+    {
+      "label": "7544_HND_262K",
+      "num_qo": 24,
+      "num_kv": 4,
+      "layout": "HND",
+      "req_specs": [
+        [
+          262144,
+          8192
+        ]
+      ],
+      "full_shadow_mib": 1024.0,
+      "arms": {
+        "main_fp8": {
+          "ms": 899.327,
+          "extra_shadow_mib": 0.0
+        },
+        "main_bf16": {
+          "ms": 654.176,
+          "extra_shadow_mib": 0.0
+        },
+        "o1_16k_bf16": {
+          "ms": 675.744,
+          "extra_shadow_mib": 64.0,
+          "shadow_reduction_vs_full": 16.0,
+          "speedup_vs_fp8": 1.331,
+          "ratio_vs_bf16": 1.033,
+          "err_vs_bf16": {
+            "max_abs": 6.103515625e-05,
+            "rel_l2": 0.0058989142999053,
+            "cosine": 0.9999825954437256,
+            "bitwise_eq": false
+          }
+        },
+        "o1_16k_fp32_cuda": {
+          "ms": 693.118,
+          "extra_shadow_mib": 64.0,
+          "shadow_reduction_vs_full": 16.0,
+          "speedup_vs_fp8": 1.298,
+          "ratio_vs_bf16": 1.06,
+          "err_vs_bf16": {
+            "max_abs": 1.52587890625e-05,
+            "rel_l2": 0.0035654043313115835,
+            "cosine": 0.9999937415122986,
+            "bitwise_eq": false
+          }
+        },
+        "o1_32k_bf16": {
+          "ms": 677.052,
+          "extra_shadow_mib": 128.0,
+          "shadow_reduction_vs_full": 8.0,
+          "speedup_vs_fp8": 1.328,
+          "ratio_vs_bf16": 1.035,
+          "err_vs_bf16": {
+            "max_abs": 4.57763671875e-05,
+            "rel_l2": 0.004750954918563366,
+            "cosine": 0.9999887943267822,
+            "bitwise_eq": false
+          }
+        },
+        "o1_32k_fp32_cuda": {
+          "ms": 685.168,
+          "extra_shadow_mib": 128.0,
+          "shadow_reduction_vs_full": 8.0,
+          "speedup_vs_fp8": 1.313,
+          "ratio_vs_bf16": 1.047,
+          "err_vs_bf16": {
+            "max_abs": 1.52587890625e-05,
+            "rel_l2": 0.00347758736461401,
+            "cosine": 0.9999939799308777,
+            "bitwise_eq": false
+          }
+        }
+      }
+    },
+    {
+      "label": "NHD_131K",
+      "num_qo": 24,
+      "num_kv": 4,
+      "layout": "NHD",
+      "req_specs": [
+        [
+          131072,
+          8192
+        ]
+      ],
+      "full_shadow_mib": 512.0,
+      "arms": {
+        "main_fp8": {
+          "ms": 435.351,
+          "extra_shadow_mib": 0.0
+        },
+        "main_bf16": {
+          "ms": 326.612,
+          "extra_shadow_mib": 0.0
+        },
+        "o1_16k_bf16": {
+          "ms": 339.753,
+          "extra_shadow_mib": 64.0,
+          "shadow_reduction_vs_full": 8.0,
+          "speedup_vs_fp8": 1.281,
+          "ratio_vs_bf16": 1.04,
+          "err_vs_bf16": {
+            "max_abs": 6.103515625e-05,
+            "rel_l2": 0.00470319576561451,
+            "cosine": 0.9999889135360718,
+            "bitwise_eq": false
+          }
+        },
+        "o1_16k_fp32_cuda": {
+          "ms": 346.046,
+          "extra_shadow_mib": 64.0,
+          "shadow_reduction_vs_full": 8.0,
+          "speedup_vs_fp8": 1.258,
+          "ratio_vs_bf16": 1.06,
+          "err_vs_bf16": {
+            "max_abs": 3.0517578125e-05,
+            "rel_l2": 0.0034082604106515646,
+            "cosine": 0.9999940991401672,
+            "bitwise_eq": false
+          }
+        }
+      }
+    },
+    {
+      "label": "Gemma3_16Q2KV_131K",
+      "num_qo": 16,
+      "num_kv": 2,
+      "layout": "HND",
+      "req_specs": [
+        [
+          131072,
+          8192
+        ]
+      ],
+      "full_shadow_mib": 256.0,
+      "arms": {
+        "main_fp8": {
+          "ms": 293.042,
+          "extra_shadow_mib": 0.0
+        },
+        "main_bf16": {
+          "ms": 221.016,
+          "extra_shadow_mib": 0.0
+        },
+        "o1_16k_bf16": {
+          "ms": 227.181,
+          "extra_shadow_mib": 32.0,
+          "shadow_reduction_vs_full": 8.0,
+          "speedup_vs_fp8": 1.29,
+          "ratio_vs_bf16": 1.028,
+          "err_vs_bf16": {
+            "max_abs": 6.103515625e-05,
+            "rel_l2": 0.004731187596917152,
+            "cosine": 0.9999887943267822,
+            "bitwise_eq": false
+          }
+        },
+        "o1_16k_fp32_cuda": {
+          "ms": 231.974,
+          "extra_shadow_mib": 32.0,
+          "shadow_reduction_vs_full": 8.0,
+          "speedup_vs_fp8": 1.263,
+          "ratio_vs_bf16": 1.05,
+          "err_vs_bf16": {
+            "max_abs": 3.0517578125e-05,
+            "rel_l2": 0.003473858116194606,
+            "cosine": 0.9999939203262329,
+            "bitwise_eq": false
+          }
+        }
+      }
+    },
+    {
+      "label": "Batch4_65Kx4_262Ktot",
+      "num_qo": 24,
+      "num_kv": 4,
+      "layout": "HND",
+      "req_specs": [
+        [
+          65536,
+          2048
+        ],
+        [
+          65536,
+          2048
+        ],
+        [
+          65536,
+          2048
+        ],
+        [
+          65536,
+          2048
+        ]
+      ],
+      "full_shadow_mib": 1024.0,
+      "arms": {
+        "main_fp8": {
+          "ms": 222.618,
+          "extra_shadow_mib": 0.0
+        },
+        "main_bf16": {
+          "ms": 167.215,
+          "extra_shadow_mib": 0.0
+        },
+        "o1_16k_bf16": {
+          "ms": 176.606,
+          "extra_shadow_mib": 64.0,
+          "shadow_reduction_vs_full": 16.0,
+          "speedup_vs_fp8": 1.261,
+          "ratio_vs_bf16": 1.056,
+          "err_vs_bf16": {
+            "max_abs": 6.103515625e-05,
+            "rel_l2": 0.0038691938389092684,
+            "cosine": 0.9999924898147583,
+            "bitwise_eq": false
+          }
+        },
+        "o1_16k_fp32_cuda": {
+          "ms": 181.794,
+          "extra_shadow_mib": 64.0,
+          "shadow_reduction_vs_full": 16.0,
+          "speedup_vs_fp8": 1.225,
+          "ratio_vs_bf16": 1.087,
+          "err_vs_bf16": {
+            "max_abs": 6.103515625e-05,
+            "rel_l2": 0.003291588742285967,
+            "cosine": 0.9999946355819702,
+            "bitwise_eq": false
+          }
+        }
+      }
+    }
+  ]
+}

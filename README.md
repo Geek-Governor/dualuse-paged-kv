@@ -1,6 +1,6 @@
 # `dualuse-paged-kv`
 
-**Zero-calibration INT4/INT8 Paged KV-Cache, Multi-Draft Speculative Verification & Adaptive N-gram Speculative Decoding CUDA/Triton library** (Python package: `gb10_paged_kv` **v0.8.0**) with a reference integration pinned to **SGLang v0.5.19**.
+**Zero-calibration INT4/INT8 Paged KV-Cache, Multi-Draft Speculative Verification, Adaptive N-gram Speculative Decoding & O(1) Chunked FP8→BF16 Paged Prefill CUDA/Triton library** (Python package: `gb10_paged_kv` **v0.9.0**) with a reference integration pinned to **SGLang v0.5.19**.
 
 Engineered for high-capacity, bandwidth-constrained unified-memory GPUs (**NVIDIA GB10 / DGX Spark**, 128 GB LPDDR5X unified memory, 48 SMs, `sm_121`, measured `227.3 GB/s` DRAM read ceiling).
 
@@ -17,7 +17,8 @@ Engineered for high-capacity, bandwidth-constrained unified-memory GPUs (**NVIDI
    - **Zero-Sync CUDA-Graph-Safe `OZAKI_Q` Auto-Switch**: `seal` and `quant_pack_extend` atomically `atomicOr` a per-layer GPU flag when `page_half > 32.0`; decode launches `fast_k4` (early-exit if flag set) + `exact` (early-exit if flag clear) back-to-back inside the same captured CUDA Graph with zero host sync.
 3. **Multi-Draft Speculative Verification Kernel (`v0.7.0`, `csrc/dualuse_spec_verify.cu` `v9.1`)**: Non-mutating causal verification over sealed `P32 K4V4 D=128` pages (`q_len ∈ {1..32}`, arbitrary `G ∈ {4, 7, 16}`), direct `scale=1.0` `e4m3` FP8 `m16n8k32` Tensor-Core MMA with `ldmatrix.x4` and `21.5 KB` union SMEM double-buffered software pipeline, fused exact BF16→FP32 TC `sink/tail/causal-draft` in `split_id == 0`, 48-SM wave-aligned Split-K, **0 B register spills** across all 5 kernels, and separate zero-sync `spec_fp8_unsafe_flags_gpu` (`|mid| + half > 32.0`) fallback to BF16 TC.
 4. **Adaptive N-gram Drafter & `sm_121` `Q4_G32` Shortlist LM-Head (`v0.8.0`, `spec_drafters.py`, `csrc/q4g32_lm_head.cu`)**: O(1) incremental `AdaptiveNgramDrafter` + symmetric group-32 INT4 packed GEMV/thin-GEMM LM-head (`M>=1`, `max_abs_err=1.907e-6` vs FP32 dequant) integrated into `ContinuousBatchSession.generate_ngram_spec(...)` for zero-external-draft speculative decoding.
-5. **Zero-Duplicate SGLang `0.5.19` Pool (`GB10ZeroDupFullKVPool`)**: Replaces both `HybridLinearKVPool`'s full-attention sub-pool (`Qwen3.8-27B`) and `MHATokenToKVPool` (`Qwen2.5-7B`, `Llama-3-8B`), reporting exact bytes/token (`+6%` rounding margin) directly to `DefaultPoolConfigurator`. Uses a 1-layer shared BF16 prefix workspace + fused CUDA `quant_pack_extend` / `dequant_prefix` kernels and event+3-step-guarded deferred `free_rows` (race-free under `event_loop_overlap`).
+5. **O(1)-Memory Chunked FP8→BF16 Gather-Widen Paged Prefill (`v0.9.0`, `fp8_prefill.py`, `csrc/fp8_chunked_prefill.cu`)**: Addresses `FlashInfer #7544` at `262K+` where full `O(L)` shadow pre-widening consumes `1,024 MiB`. Single fused `sm_121` CUDA kernel (`0B` spill, `236.9–246.7 GB/s`, bitwise exact) gathers non-contiguous FP8 E4M3 K/V pages into **one fixed `64 MiB` / `32 MiB` BF16 scratch chunk**, paired with FlashInfer FA2 and either `merge_state_in_place` (BF16) or our fused CUDA `merge_state_fp32_log2` kernel (`0B` spill, `240.5 GB/s`, `o_max_abs=1.19e-7`).
+6. **Zero-Duplicate SGLang `0.5.19` Pool (`GB10ZeroDupFullKVPool`)**: Replaces both `HybridLinearKVPool`'s full-attention sub-pool (`Qwen3.8-27B`) and `MHATokenToKVPool` (`Qwen2.5-7B`, `Llama-3-8B`), reporting exact bytes/token (`+6%` rounding margin) directly to `DefaultPoolConfigurator`. Uses a 1-layer shared BF16 prefix workspace + fused CUDA `quant_pack_extend` / `dequant_prefix` kernels and event+3-step-guarded deferred `free_rows` (race-free under `event_loop_overlap`).
 
 ---
 
@@ -139,6 +140,28 @@ with ContinuousBatchSession(model, bt_cache) as sess:
 short_head = Q4ShortlistLMHead.from_lm_head(model.lm_head, vocab_shortlist=65536)
 ```
 
+### 8. `v0.9.0` O(1)-Memory Chunked FP8→BF16 Gather-Widen Paged Prefill (`FlashInfer #7544` `262K` Gap, `SM121`)
+
+Measured on NVIDIA GB10 (`sm_121`, `FlashInfer 0.7.7`, `PyTorch 2.15.0+cu134`, random non-contiguous paged KV indices, read-only 64 MiB L2 flush, `0B` spill across all kernels):
+
+| Case (`D=256, page=16`) | `main` FP8 | `main` BF16 | `O(1)` 16K + BF16 merge | `O(1)` 16K / 32K + FP32 CUDA merge | Shadow Memory vs Full `O(L)` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`#7544` `HND` `262K`** (`24Q/4KV, q=8192`) | `899.3 ms` | `654.2 ms` (`1.375×`) | **`675.7 ms`** (**`1.331×`**, `max=6.10e-5`) | **`685.2 ms`** (`32K`, **`1.313×`**, **`max=1.53e-5`**, `cos=0.999994`) | **`64 MiB`** / `128 MiB` vs `1,024 MiB` (**`16×` / `8×`**) |
+| **`NHD` `131K`** (`24Q/4KV, q=8192`) | `435.4 ms` | `326.6 ms` | **`339.8 ms`** (`1.281×`) | `346.0 ms` (`1.258×`, `max=3.05e-5`) | **`64 MiB`** vs `512 MiB` (**`8×`**) |
+| **Gemma-3 `HND` `131K`** (`16Q/2KV, q=8192`) | `293.0 ms` | `221.0 ms` | **`227.2 ms`** (`1.290×`) | `232.0 ms` (`1.263×`, `max=3.05e-5`) | **`32 MiB`** vs `256 MiB` (**`8×`**) |
+| **`Batch=4 × 65K = 262K`** (`24Q/4KV, q=2048` ea.) | `222.6 ms` | `167.2 ms` | **`176.6 ms`** (`1.261×`) | `181.8 ms` (`1.225×`, `cos=0.999995`) | **`64 MiB`** vs `1,024 MiB` (**`16×`**) |
+
+```python
+from gb10_paged_kv import O1ChunkedFP8PagedPrefill
+
+# flashinfer>=0.7.2 is imported lazily (core gb10_paged_kv stays flashinfer-free)
+prefill = O1ChunkedFP8PagedPrefill(
+    num_qo_heads=24, num_kv_heads=4, head_dim=256, page_size=16,
+    chunk_kv=16384, kv_layout="HND", fp32_accum=False,  # True -> fused CUDA FP32 LSE merge
+)
+out = prefill.run_batch(q, k_fp8, v_fp8, qo_indptr, kv_indptr, kv_indices, kv_last_page_len, k_scale=1.125, v_scale=0.875)
+```
+
 ---
 
 ## Installation
@@ -162,6 +185,9 @@ python3 -m gb10_paged_kv.test_cuda_graph
 PYTHONPATH=. python3 gb10_paged_kv/test_spec_verify.py
 # v0.8.0 AdaptiveNgramDrafter parity, Q4_G32 LM-head parity & Qwen2.5-1.5B E2E (set QWEN15B_MODEL_DIR if local)
 PYTHONPATH=. QWEN15B_MODEL_DIR=/path/to/Qwen2.5-1.5B-Instruct python3 gb10_paged_kv/test_spec_drafters.py
+# v0.9.0 O(1) chunked FP8->BF16 prefill parity & 262K benchmark (requires flashinfer>=0.7.2)
+PYTHONPATH=. python3 gb10_paged_kv/test_fp8_prefill.py
+PYTHONPATH=. python3 benchmarks/bench_fp8_chunked_prefill_262k.py
 # Cold-L2 single-kernel benchmarks vs FlashInfer
 PYTHONPATH=. python3 benchmarks/phase16_step1_d128_vs_flashinfer.py
 PYTHONPATH=. python3 gb10_paged_kv/bench_spec_verify_vs_flashinfer.py --tag check
@@ -181,6 +207,7 @@ python3 benchmarks/phase16_step3_qwen7b_ruler64_blind.py --modes sgl_bf16 sgl_fp
 - **Feature scope**: Single-GPU (`TP=1`), `--disable-radix-cache`, full-attention models only. The SGLang `0.5.19` reference integration currently wires up decode only (`dualuse_wpg.cu`); `v0.7.0`'s speculative verification kernel (`dualuse_spec_verify.cu`) and `v0.8.0`'s `AdaptiveNgramDrafter` + `Q4ShortlistLMHead` (`hf_patch.py`, `spec_drafters.py`, `q4g32_lm_head.cu`) are validated standalone (not yet upstreamed into SGLang/vLLM; live SGLang `DFlashWorkerV2` / `SWAKVPool` integration on `Muse-Glimmer-1.5-30B` has **not** yet been run).
 - **Short single-user chat**: At `B=1, L<8K`, decoding is dominated by model weight bandwidth, not KV-Cache bandwidth.
 - **Soak & calibration scope**: Tested on fixed benchmark shapes + `N=64` RULER + `N=16` CoT blind suites; 24–72h random-arrival soak tests and offline-calibrated FP8 head-to-head baselines remain future work.
+- **`v0.9.0` FP8 chunked prefill scope**: Because each chunked FA2 call returns BF16 before merging, `O1ChunkedFP8PagedPrefill` is **not bitwise-equal** to full-context BF16 (`max_abs=1.53e-5` with fused FP32 merge vs `6.10e-5` with BF16 merge); **SM120** (RTX 5090 / PRO 6000) and end-to-end CUDA-Graph capture remain unbenchmarked.
 
 ---
 
